@@ -29,7 +29,7 @@ pub fn main(init: std.process.init) !void {
       std.heap.page_allocator,
       &stdin.interface,
     );
-    defer document.deinit(std.heap.page_allocator);
+    defer document.deinit();
 
     try gemtext.renderer.html(
       document.fragments.items, 

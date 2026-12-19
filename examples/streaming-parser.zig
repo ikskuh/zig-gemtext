@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
 
     var document = gemtext.Document.init(allocator);
-    defer document.deinit(allocator);
+    defer document.deinit();
 
     {
         var parser = gemtext.Parser.init(allocator);
@@ -26,14 +26,14 @@ pub fn main(init: std.process.Init) !void {
 
             var offset: usize = 0;
             while (offset < len) {
-                var result = try parser.feed(document.arena.allocator(), buffer[offset..len]);
+                var result = try parser.feed(document.allocator, buffer[offset..len]);
                 offset += result.consumed;
                 if (result.fragment) |*frag| {
                     try document.fragments.append(allocator, frag.*);
                 }
             }
 
-            if (try parser.finalize(document.arena.allocator())) |*frag| {
+            if (try parser.finalize(document.allocator)) |*frag| {
                 try document.fragments.append(allocator, frag.*);
             }
         }

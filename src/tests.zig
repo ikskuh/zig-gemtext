@@ -625,7 +625,7 @@ test "Parse examples from the spec" {
     ;
 
     var document = try Document.parseString(std.testing.allocator, spec_examples);
-    defer document.deinit(std.testing.allocator);
+    defer document.deinit();
 }
 
 fn terminateWithCrLf(comptime input_literal: [:0]const u8) [:0]const u8 {
@@ -678,7 +678,7 @@ fn testDocumentFormatter(expected: []const u8, comptime renderer_name: []const u
     var output_stream = std.Io.Writer.fixed(&output_buffer);
 
     var document = try Document.parse(std.testing.allocator, &input_stream);
-    defer document.deinit(std.testing.allocator);
+    defer document.deinit();
 
     try @field(renderer, renderer_name)(document.fragments.items, &output_stream);
 

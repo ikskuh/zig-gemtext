@@ -84,19 +84,46 @@ pub const Link = struct {
 pub const Document = struct {
     const Self = @This();
 
-    arena: std.heap.ArenaAllocator,
+    allocator: std.mem.Allocator,
     fragments: std.ArrayList(Fragment),
 
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
-            .arena = std.heap.ArenaAllocator.init(allocator),
+            .allocator = allocator,
             .fragments = std.ArrayList(Fragment).empty,
         };
     }
 
-    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-        self.arena.deinit();
-        self.fragments.deinit(allocator);
+    pub fn deinit(self: *Self) void {
+        for (self.fragments.items) |fragment| {
+            switch (fragment) {
+                .empty => {},
+                .paragraph => |p| self.allocator.free(p),
+                .preformatted => |p| {
+                    if (p.alt_text) |alt| {
+                        self.allocator.free(alt);
+                    }
+                    for (p.text.lines) |line| {
+                        self.allocator.free(line);
+                    }
+                    self.allocator.free(p.text.lines);
+                },
+                .link => |link| {
+                    self.allocator.free(link.href);
+                    if (link.title) |title| {
+                        self.allocator.free(title);
+                    }
+                },
+                .list, .quote => |lines| {
+                    for (lines.lines) |line| {
+                        self.allocator.free(line);
+                    }
+                    self.allocator.free(lines.lines);
+                },
+                .heading => |h| self.allocator.free(h.text),
+            }
+        }
+        self.fragments.deinit(self.allocator);
     }
 
     /// Renders the document into canonical gemini text.
@@ -113,7 +140,7 @@ pub const Document = struct {
     /// Parses a document from a stream.
     pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Document {
         var doc = Document.init(allocator);
-        errdefer doc.deinit(allocator);
+        errdefer doc.deinit();
 
         var parser = Parser.init(allocator);
         defer parser.deinit();
@@ -126,19 +153,19 @@ pub const Document = struct {
 
             var offset: usize = 0;
             while (offset < len) {
-                var res = try parser.feed(doc.arena.allocator(), buffer[offset..len]);
+                var res = try parser.feed(doc.allocator, buffer[offset..len]);
                 offset += res.consumed;
                 if (res.fragment) |*frag| {
-                    errdefer frag.free(doc.arena.allocator());
-                    try doc.fragments.append(allocator, frag.*);
+                    errdefer frag.free(doc.allocator);
+                    try doc.fragments.append(doc.allocator, frag.*);
                 }
             }
         }
 
-        var frg = try parser.finalize(doc.arena.allocator());
+        var frg = try parser.finalize(doc.allocator);
         if (frg) |*frag| {
-            errdefer frag.free(doc.arena.allocator());
-            try doc.fragments.append(allocator, frag.*);
+            errdefer frag.free(doc.allocator);
+            try doc.fragments.append(doc.allocator, frag.*);
         }
 
         return doc;
