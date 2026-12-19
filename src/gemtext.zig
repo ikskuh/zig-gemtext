@@ -90,37 +90,37 @@ pub const Document = struct {
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .fragments = std.ArrayList(Fragment).init(allocator),
+            .fragments = std.ArrayList(Fragment).empty,
         };
     }
 
-    pub fn deinit(self: *Self) void {
+    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.arena.deinit();
-        self.fragments.deinit();
+        self.fragments.deinit(allocator);
     }
 
     /// Renders the document into canonical gemini text.
-    pub fn render(self: Self, writer: anytype) !void {
+    pub fn render(self: Self, writer: *std.Io.Writer) !void {
         try renderer.gemtext(self.fragments.items, writer);
     }
 
     /// Parses a document from a text string.
     pub fn parseString(allocator: std.mem.Allocator, text: []const u8) !Document {
-        var stream = std.io.fixedBufferStream(text);
-        return parse(allocator, stream.reader());
+        var reader = std.Io.Reader.fixed(text);
+        return parse(allocator, &reader);
     }
 
     /// Parses a document from a stream.
-    pub fn parse(allocator: std.mem.Allocator, reader: anytype) !Document {
+    pub fn parse(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Document {
         var doc = Document.init(allocator);
-        errdefer doc.deinit();
+        errdefer doc.deinit(allocator);
 
         var parser = Parser.init(allocator);
         defer parser.deinit();
 
         while (true) {
             var buffer: [1024]u8 = undefined;
-            const len = try reader.readAll(&buffer);
+            const len = try reader.readSliceShort(&buffer);
             if (len == 0)
                 break;
 
@@ -130,7 +130,7 @@ pub const Document = struct {
                 offset += res.consumed;
                 if (res.fragment) |*frag| {
                     errdefer frag.free(doc.arena.allocator());
-                    try doc.fragments.append(frag.*);
+                    try doc.fragments.append(allocator, frag.*);
                 }
             }
         }
@@ -138,7 +138,7 @@ pub const Document = struct {
         var frg = try parser.finalize(doc.arena.allocator());
         if (frg) |*frag| {
             errdefer frag.free(doc.arena.allocator());
-            try doc.fragments.append(frag.*);
+            try doc.fragments.append(allocator, frag.*);
         }
 
         return doc;
@@ -153,9 +153,10 @@ fn trimLine(input: []const u8) []const u8 {
 }
 
 fn dupeAndTrim(allocator: std.mem.Allocator, input: []const u8) ![:0]u8 {
-    return try allocator.dupeZ(
+    return try allocator.dupeSentinel(
         u8,
         trimLine(input),
+        0,
     );
 }
 
@@ -194,8 +195,8 @@ pub const Parser = struct {
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .allocator = allocator,
-            .line_buffer = std.ArrayList(u8).init(allocator),
-            .text_block_buffer = std.ArrayList([]u8).init(allocator),
+            .line_buffer = std.ArrayList(u8).empty,
+            .text_block_buffer = std.ArrayList([]u8).empty,
             .state = .default,
         };
     }
@@ -205,13 +206,13 @@ pub const Parser = struct {
         for (self.text_block_buffer.items) |string| {
             self.allocator.free(string);
         }
-        self.text_block_buffer.deinit();
-        self.line_buffer.deinit();
+        self.text_block_buffer.deinit(self.allocator);
+        self.line_buffer.deinit(self.allocator);
         self.* = undefined;
     }
 
     /// Feed a slice into the parser.
-    /// This will continue parsing the gemtext document. `slice` is the next bytes in the 
+    /// This will continue parsing the gemtext document. `slice` is the next bytes in the
     /// document byte sequence.
     /// The result will contain both the number of `consumed` bytes in `slice` and a `fragment` if any line was detected.
     /// `fragment_allocator` will be used to allocate the memory returned in `Fragment` if any.
@@ -229,7 +230,7 @@ pub const Parser = struct {
                     const line_buffer = try self.allocator.dupe(u8, line);
                     errdefer self.allocator.free(line_buffer);
 
-                    try self.text_block_buffer.append(line_buffer);
+                    try self.text_block_buffer.append(self.allocator, line_buffer);
 
                     self.line_buffer.shrinkRetainingCapacity(0);
 
@@ -263,7 +264,7 @@ pub const Parser = struct {
                     const line_buffer = try self.allocator.dupe(u8, trimLine(line[2..]));
                     errdefer self.allocator.free(line_buffer);
 
-                    try self.text_block_buffer.append(line_buffer);
+                    try self.text_block_buffer.append(self.allocator, line_buffer);
 
                     self.line_buffer.shrinkRetainingCapacity(0);
 
@@ -297,7 +298,7 @@ pub const Parser = struct {
                     const line_buffer = try self.allocator.dupe(u8, trimLine(line[1..]));
                     errdefer self.allocator.free(line_buffer);
 
-                    try self.text_block_buffer.append(line_buffer);
+                    try self.text_block_buffer.append(self.allocator, line_buffer);
 
                     self.line_buffer.shrinkRetainingCapacity(0);
 
@@ -336,7 +337,7 @@ pub const Parser = struct {
                             const line_buffer = try self.allocator.dupe(u8, trimLine(line[3..]));
                             errdefer self.allocator.free(line_buffer);
 
-                            try self.text_block_buffer.append(line_buffer);
+                            try self.text_block_buffer.append(self.allocator, line_buffer);
 
                             self.line_buffer.shrinkRetainingCapacity(0);
 
@@ -393,7 +394,7 @@ pub const Parser = struct {
                     .fragment = fragment,
                 };
             } else {
-                try self.line_buffer.append(slice[offset]);
+                try self.line_buffer.append(self.allocator, slice[offset]);
             }
         }
 
@@ -438,7 +439,7 @@ pub const Parser = struct {
             defer self.allocator.free(src_alt_text);
 
             break :blk if (!std.mem.eql(u8, src_alt_text, ""))
-                try fragment_allocator.dupeZ(u8, src_alt_text)
+                try fragment_allocator.dupeSentinel(u8, src_alt_text, 0)
             else
                 null;
         } else null;
@@ -455,7 +456,7 @@ pub const Parser = struct {
         };
 
         while (offset < lines.len) : (offset += 1) {
-            lines[offset] = try fragment_allocator.dupeZ(u8, self.text_block_buffer.items[offset]);
+            lines[offset] = try fragment_allocator.dupeSentinel(u8, self.text_block_buffer.items[offset], 0);
         }
 
         for (self.text_block_buffer.items) |item| {

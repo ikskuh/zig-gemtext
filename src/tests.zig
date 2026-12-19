@@ -13,11 +13,11 @@ const renderer = gemini.renderer;
 fn testDocumentRendering(expected: []const u8, fragments: []const Fragment) !void {
     var buffer: [4096]u8 = undefined;
 
-    var stream = std.io.fixedBufferStream(&buffer);
+    var writer = std.Io.Writer.fixed(&buffer);
 
-    try renderer.gemtext(fragments, stream.writer());
+    try renderer.gemtext(fragments, &writer);
 
-    try std.testing.expectEqualStrings(expected, stream.getWritten());
+    try std.testing.expectEqualStrings(expected, writer.buffered());
 }
 
 test "render empty line" {
@@ -454,8 +454,8 @@ fn testSequenceParsing(expected_sequence: []const Fragment, text: []const u8) !v
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
 
-    var actual_sequence = std.ArrayList(Fragment).init(std.testing.allocator);
-    defer actual_sequence.deinit();
+    var actual_sequence = std.ArrayList(Fragment).empty;
+    defer actual_sequence.deinit(std.testing.allocator);
 
     {
         var parser = Parser.init(std.testing.allocator);
@@ -466,14 +466,14 @@ fn testSequenceParsing(expected_sequence: []const Fragment, text: []const u8) !v
             const res = try parser.feed(arena.allocator(), dupe_text[offset..]);
             offset += res.consumed;
             if (res.fragment) |frag| {
-                try actual_sequence.append(frag);
+                try actual_sequence.append(std.testing.allocator, frag);
             }
         }
 
         try std.testing.expectEqual(text.len, offset);
 
         if (try parser.finalize(arena.allocator())) |frag| {
-            try actual_sequence.append(frag);
+            try actual_sequence.append(std.testing.allocator, frag);
         }
     }
 
@@ -625,7 +625,7 @@ test "Parse examples from the spec" {
     ;
 
     var document = try Document.parseString(std.testing.allocator, spec_examples);
-    defer document.deinit();
+    defer document.deinit(std.testing.allocator);
 }
 
 fn terminateWithCrLf(comptime input_literal: [:0]const u8) [:0]const u8 {
@@ -639,7 +639,7 @@ fn terminateWithCrLf(comptime input_literal: [:0]const u8) [:0]const u8 {
 }
 
 const document_text = terminateWithCrLf(
-// heading, h1
+    // heading, h1
     \\# Introduction
     // paragraph
     \\This is a basic text line
@@ -674,15 +674,15 @@ const document_text = terminateWithCrLf(
 fn testDocumentFormatter(expected: []const u8, comptime renderer_name: []const u8) !void {
     var output_buffer: [4096]u8 = undefined;
 
-    var input_stream = std.io.fixedBufferStream(document_text);
-    var output_stream = std.io.fixedBufferStream(&output_buffer);
+    var input_stream = std.Io.Reader.fixed(document_text);
+    var output_stream = std.Io.Writer.fixed(&output_buffer);
 
-    var document = try Document.parse(std.testing.allocator, input_stream.reader());
-    defer document.deinit();
+    var document = try Document.parse(std.testing.allocator, &input_stream);
+    defer document.deinit(std.testing.allocator);
 
-    try @field(renderer, renderer_name)(document.fragments.items, output_stream.writer());
+    try @field(renderer, renderer_name)(document.fragments.items, &output_stream);
 
-    try std.testing.expectEqualStrings(expected, output_stream.getWritten());
+    try std.testing.expectEqualStrings(expected, output_stream.buffered());
 }
 
 test "parse and render canonical document" {
@@ -757,7 +757,7 @@ test "render markdown" {
 
 test "render rtf" {
     const document_rtf = terminateWithCrLf(
-    //\\{\rtf1\ansi{\fonttbl{\f0\fswiss}{\f1\fmodern Courier New{\*\falt Monospace};}}
+        //\\{\rtf1\ansi{\fonttbl{\f0\fswiss}{\f1\fmodern Courier New{\*\falt Monospace};}}
         \\{\pard \ql \f0 \sa180 \li0 \fi0 \b \fs36 Introduction\par}
         \\{\pard \ql \f0 \sa180 \li0 \fi0 This is a basic text line\par}
         \\{\pard \ql \f0 \sa180 \li0 \fi0 And this is another one\par}

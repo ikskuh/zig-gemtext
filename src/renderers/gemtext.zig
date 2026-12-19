@@ -6,7 +6,7 @@ const Fragment = gemtext.Fragment;
 /// `fragments` is a slice of fragments which describe the document,
 /// `writer` is a `std.io.Writer` structure that will be the target of the document rendering.
 /// The document will be rendered with CR LF line endings.
-pub fn render(fragments: []const Fragment, writer: anytype) !void {
+pub fn render(fragments: []const Fragment, writer: *std.Io.Writer) !void {
     const line_ending = "\r\n";
     for (fragments) |fragment| {
         switch (fragment) {

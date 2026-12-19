@@ -1,9 +1,7 @@
 const std = @import("std");
 const gemini = @import("gemtext.zig");
 
-const c = @cImport({
-    @cInclude("gemtext.h");
-});
+const c = @import("gemtext");
 
 const allocator = if (@import("builtin").is_test)
     std.testing.allocator
@@ -39,7 +37,7 @@ fn setFragments(document: *c.gemtext_document, slice: []c.gemtext_fragment) void
 }
 
 fn dupeString(src: [*:0]const u8) ![*:0]u8 {
-    return (try allocator.dupeZ(u8, std.mem.span(src))).ptr;
+    return (try allocator.dupeSentinel(u8, std.mem.span(src), 0)).ptr;
 }
 
 fn freeString(src: [*:0]const u8) void {
@@ -55,7 +53,7 @@ fn dupeLines(src_lines: c.gemtext_lines) !c.gemtext_lines {
         allocator.free(std.mem.sliceTo(line, 0));
 
     while (offset < lines.len) : (offset += 1) {
-        lines[offset] = (try allocator.dupeZ(u8, std.mem.sliceTo(src_lines.lines[offset], 0))).ptr;
+        lines[offset] = (try allocator.dupeSentinel(u8, std.mem.sliceTo(src_lines.lines[offset], 0), 0)).ptr;
     }
     return c.gemtext_lines{
         .count = lines.len,
@@ -417,18 +415,47 @@ const CStream = struct {
     const Self = @This();
 
     context: ?*anyopaque,
-    render: *const fn (ctx: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.C) void,
+    render: *const fn (ctx: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.c) void,
+    w: std.Io.Writer,
 
-    const StreamError = error{};
-    const Writer = std.io.Writer(Self, StreamError, write);
+    const Writer = std.Io.Writer;
 
-    pub fn writer(self: Self) Writer {
-        return Writer{ .context = self };
+    pub fn init(context: ?*anyopaque, render: *const fn (ctx: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.c) void) Self {
+        return .{
+            .context = context,
+            .render = render,
+            .w = std.Io.Writer{
+                .buffer = &.{},
+                .vtable = &std.Io.Writer.VTable{
+                    .drain = write,
+                },
+            },
+        };
     }
 
-    fn write(self: Self, slice: []const u8) StreamError!usize {
-        self.render(self.context, slice.ptr, slice.len);
-        return slice.len;
+    pub fn writer(self: *Self) *Writer {
+        return &self.w;
+    }
+
+    fn write(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        var written: usize = 0;
+        const self: *Self = @fieldParentPtr("w", w);
+        const buffer = w.buffered();
+        if (buffer.len > 0) {
+            self.render(self.context, buffer.ptr, buffer.len);
+            w.end = 0;
+        }
+        for (data[0 .. data.len - 1]) |slice| {
+            self.render(self.context, slice.ptr, slice.len);
+            written += slice.len;
+        }
+        for (0..splat) |_| {
+            const slice = data[data.len - 1];
+            self.render(self.context, slice.ptr, slice.len);
+            written += slice.len;
+        }
+
+        return written;
     }
 };
 
@@ -442,7 +469,7 @@ fn convertTextLinesToZig(src_lines: c.gemtext_lines) !gemini.TextLines {
         allocator.free(frag);
 
     while (offset < lines.len) : (offset += 1) {
-        lines[offset] = try allocator.dupeZ(u8, std.mem.sliceTo(src_lines.lines[offset], 0));
+        lines[offset] = try allocator.dupeSentinel(u8, std.mem.sliceTo(src_lines.lines[offset], 0), 0);
     }
 
     return gemini.TextLines{
@@ -454,13 +481,13 @@ fn convertFragmentToZig(src_fragment: c.gemtext_fragment) !gemini.Fragment {
     return switch (src_fragment.type) {
         c.GEMTEXT_FRAGMENT_EMPTY => gemini.Fragment{ .empty = {} },
         c.GEMTEXT_FRAGMENT_PARAGRAPH => gemini.Fragment{
-            .paragraph = try allocator.dupeZ(u8, std.mem.sliceTo(src_fragment.unnamed_0.paragraph, 0)),
+            .paragraph = try allocator.dupeSentinel(u8, std.mem.sliceTo(src_fragment.unnamed_0.paragraph, 0), 0),
         },
         c.GEMTEXT_FRAGMENT_PREFORMATTED => blk: {
             var pre = gemini.Preformatted{
                 .text = undefined,
                 .alt_text = if (src_fragment.unnamed_0.preformatted.alt_text) |alt_text|
-                    try allocator.dupeZ(u8, std.mem.sliceTo(alt_text, 0))
+                    try allocator.dupeSentinel(u8, std.mem.sliceTo(alt_text, 0), 0)
                 else
                     null,
             };
@@ -479,12 +506,12 @@ fn convertFragmentToZig(src_fragment: c.gemtext_fragment) !gemini.Fragment {
         c.GEMTEXT_FRAGMENT_LINK => blk: {
             var link = gemini.Link{
                 .title = null,
-                .href = try allocator.dupeZ(u8, std.mem.sliceTo(src_fragment.unnamed_0.link.href, 0)),
+                .href = try allocator.dupeSentinel(u8, std.mem.sliceTo(src_fragment.unnamed_0.link.href, 0), 0),
             };
             errdefer allocator.free(link.href);
 
             link.title = if (src_fragment.unnamed_0.link.title) |title|
-                try allocator.dupeZ(u8, std.mem.sliceTo(title, 0))
+                try allocator.dupeSentinel(u8, std.mem.sliceTo(title, 0), 0)
             else
                 null;
 
@@ -495,7 +522,7 @@ fn convertFragmentToZig(src_fragment: c.gemtext_fragment) !gemini.Fragment {
         },
         c.GEMTEXT_FRAGMENT_HEADING => gemini.Fragment{
             .heading = .{
-                .text = try allocator.dupeZ(u8, std.mem.sliceTo(src_fragment.unnamed_0.heading.text, 0)),
+                .text = try allocator.dupeSentinel(u8, std.mem.sliceTo(src_fragment.unnamed_0.heading.text, 0), 0),
                 .level = switch (src_fragment.unnamed_0.heading.level) {
                     c.GEMTEXT_HEADING_H1 => .h1,
                     c.GEMTEXT_HEADING_H2 => .h2,
@@ -513,12 +540,9 @@ export fn gemtextRender(
     raw_fragments: [*]const c.gemtext_fragment,
     fragment_count: usize,
     context: ?*anyopaque,
-    render: *const fn (ctx: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.C) void,
+    render: *const fn (ctx: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(.c) void,
 ) c.gemtext_error {
-    var stream = CStream{
-        .context = context,
-        .render = render,
-    };
+    var stream = CStream.init(context, render);
     if (fragment_count == 0)
         return c.GEMTEXT_SUCCESS;
 
@@ -777,8 +801,8 @@ test "basic parser invocation and document building, also rendering" {
         }
     }
 
-    var list = std.ArrayList(u8).init(std.testing.allocator);
-    defer list.deinit();
+    var list = std.ArrayList(u8).empty;
+    defer list.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(c.GEMTEXT_SUCCESS, c.gemtextRender(
         c.GEMTEXT_RENDER_GEMTEXT,
@@ -786,9 +810,9 @@ test "basic parser invocation and document building, also rendering" {
         document.fragment_count,
         &list,
         struct {
-            fn f(ctx: ?*anyopaque, text: [*c]const u8, len: usize) callconv(.C) void {
+            fn f(ctx: ?*anyopaque, text: [*c]const u8, len: usize) callconv(.c) void {
                 var sublist: *std.ArrayList(u8) = @ptrCast(@alignCast(ctx.?));
-                sublist.appendSlice(text[0..len]) catch unreachable;
+                sublist.appendSlice(std.testing.allocator, text[0..len]) catch unreachable;
             }
         }.f,
     ));
