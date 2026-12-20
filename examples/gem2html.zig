@@ -5,13 +5,12 @@
 const std = @import("std");
 const gemtext = @import("gemtext");
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
 
-    const allocator = gpa.allocator();
-
-    var stream = std.io.getStdIn().reader();
+    var stdin = std.Io.File.stdin().reader(init.io, &.{});
+    const stream = &stdin.interface;
+    var stdout = std.Io.File.stdout().writer(init.io, &.{});
 
     var buffer: [16384]u8 = undefined;
 
@@ -19,7 +18,7 @@ pub fn main() !void {
     defer parser.deinit();
 
     while (true) {
-        const length = try stream.read(&buffer);
+        const length = try stream.readSliceShort(&buffer);
         if (length == 0)
             break;
 
@@ -33,7 +32,7 @@ pub fn main() !void {
             if (result.fragment) |*frag| {
                 defer frag.free(arena_allocator);
 
-                try gemtext.renderer.html(&[_]gemtext.Fragment{frag.*}, std.io.getStdOut().writer());
+                try gemtext.renderer.html(&[_]gemtext.Fragment{frag.*}, &stdout.interface);
             }
             offset += result.consumed;
         }
@@ -42,6 +41,6 @@ pub fn main() !void {
     if (frag) |*frg| {
         defer frg.free(allocator);
 
-        try gemtext.renderer.html(&[_]gemtext.Fragment{frg.*}, std.io.getStdOut().writer());
+        try gemtext.renderer.html(&[_]gemtext.Fragment{frg.*}, &stdout.interface);
     }
 }

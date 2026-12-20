@@ -22,16 +22,18 @@ The library is thoroughly tested with a lot of gemini text edge cases and all (t
 This is a simple example that parses a gemini file and converts it into a HTML file.
 
 ```zig
-pub fn main() !void {
+pub fn main(init: std.process.init) !void {
+    const stdin =  std.Io.File.stdin().reader(init.io, &.{});
+    const stdout =  std.Io.File.stdout().reader(init.io, &.{});
     var document = try gemtext.Document.parse(
       std.heap.page_allocator,
-      std.io.getStdIn().reader(),
+      &stdin.interface,
     );
     defer document.deinit();
 
     try gemtext.renderer.html(
       document.fragments.items, 
-      std.io.getStdOut().writer(),
+      &stdout.interface,
     );
 }
 ```

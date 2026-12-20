@@ -1,4 +1,5 @@
 const std = @import("std");
+const Translator = @import("translate_c").Translator;
 
 const example_list = [_][]const u8{
     "gem2html",
@@ -13,31 +14,48 @@ pub fn build(b: *std.Build) void {
 
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const translate_c = b.dependency("translate_c", .{});
 
-    const lib = b.addStaticLibrary(.{
-        .name = "zig-gemtext",
-        .root_source_file = b.path("src/lib.zig"),
+    const t: Translator = .init(translate_c, .{
+        .c_source_file = b.path("include/gemtext.h"),
         .target = target,
         .optimize = optimize,
     });
-    lib.addIncludePath(b.path("include")); // Import the C types via translate-c
-    lib.linkLibC();
+
+    const lib = b.addLibrary(.{
+        .name = "zig-gemtext",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/lib.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "gemtext", .module = t.mod }},
+        }),
+        .linkage = .static,
+    });
+    lib.root_module.addIncludePath(b.path("include")); // Import the C types via translate-c
     b.installArtifact(lib);
 
     const main_tests = b.addTest(.{
-        .root_source_file = b.path("src/tests.zig"),
-        .target = target,
-        .optimize = optimize,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/tests.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "gemtext", .module = t.mod }},
+        }),
     });
 
     var lib_tests = b.addTest(.{
-        .root_source_file = b.path("src/lib.zig"),
-        .target = target,
-        .optimize = optimize,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/lib.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "gemtext", .module = t.mod }},
+        }),
     });
     //lib_tests.linkLibrary(lib);
-    lib_tests.linkLibC();
-    lib_tests.addIncludePath(b.path("include"));
+    lib_tests.root_module.addIncludePath(b.path("include"));
 
     const test_step = b.step("test", "Run library tests");
     test_step.dependOn(&b.addRunArtifact(main_tests).step);
@@ -49,19 +67,24 @@ pub fn build(b: *std.Build) void {
         {
             const example = b.addExecutable(.{
                 .name = example_name ++ "-zig",
-                .root_source_file = b.path("examples/" ++ example_name ++ ".zig"),
-                .target = target,
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("examples/" ++ example_name ++ ".zig"),
+                    .target = target,
+                    .imports = &.{.{ .name = "gemtext", .module = gemtext }},
+                }),
             });
 
-            example.root_module.addImport("gemtext", gemtext);
             examples.dependOn(&b.addInstallArtifact(example, .{}).step);
         }
         {
             const example = b.addExecutable(.{
                 .name = example_name ++ "-c",
-                .target = target,
+                .root_module = b.createModule(.{
+                    .target = target,
+                    .link_libc = true,
+                }),
             });
-            example.addCSourceFile(.{
+            example.root_module.addCSourceFile(.{
                 .file = b.path("examples/" ++ example_name ++ ".c"),
                 .flags = &[_][]const u8{
                     "-std=c11",
@@ -69,9 +92,8 @@ pub fn build(b: *std.Build) void {
                 },
             });
 
-            example.linkLibrary(lib);
-            example.addIncludePath(b.path("include"));
-            example.linkLibC();
+            example.root_module.linkLibrary(lib);
+            example.root_module.addIncludePath(b.path("include"));
 
             examples.dependOn(&b.addInstallArtifact(example, .{}).step);
         }
