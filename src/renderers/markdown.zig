@@ -15,7 +15,7 @@ pub fn render(fragments: []const Fragment, writer: *std.Io.Writer) !void {
             try writer.writeAll(line_ending);
         switch (fragment) {
             .empty => try writer.writeAll("&nbsp;" ++ line_ending),
-            .paragraph => |paragraph| try writer.print("{f}" ++ line_ending, .{fmtHtml(paragraph, writer)}),
+            .paragraph => |paragraph| try writer.print("{f}" ++ line_ending, .{fmtHtml(paragraph)}),
             .preformatted => |preformatted| {
                 if (preformatted.alt_text) |alt_text| {
                     try writer.print("```{s}" ++ line_ending, .{alt_text});
@@ -29,24 +29,24 @@ pub fn render(fragments: []const Fragment, writer: *std.Io.Writer) !void {
                 try writer.writeAll("```" ++ line_ending);
             },
             .quote => |quote| for (quote.lines) |line| {
-                try writer.print("> {f}  " ++ line_ending, .{fmtHtml(line, writer)});
+                try writer.print("> {f}  " ++ line_ending, .{fmtHtml(line)});
             },
             .link => |link| {
                 if (link.title) |title| {
-                    try writer.print("[{f}]({s})", .{ fmtHtml(title, writer), link.href });
+                    try writer.print("[{f}]({s})", .{ fmtHtml(title), link.href });
                 } else {
                     try writer.writeAll(link.href);
                 }
                 try writer.writeAll(line_ending);
             },
             .list => |list| for (list.lines) |line| {
-                try writer.print("- {f}" ++ line_ending, .{fmtHtml(line, writer)});
+                try writer.print("- {f}" ++ line_ending, .{fmtHtml(line)});
             },
             .heading => |heading| {
                 switch (heading.level) {
-                    .h1 => try writer.print("# {f}" ++ line_ending, .{fmtHtml(heading.text, writer)}),
-                    .h2 => try writer.print("## {f}" ++ line_ending, .{fmtHtml(heading.text, writer)}),
-                    .h3 => try writer.print("### {f}" ++ line_ending, .{fmtHtml(heading.text, writer)}),
+                    .h1 => try writer.print("# {f}" ++ line_ending, .{fmtHtml(heading.text)}),
+                    .h2 => try writer.print("## {f}" ++ line_ending, .{fmtHtml(heading.text)}),
+                    .h3 => try writer.print("### {f}" ++ line_ending, .{fmtHtml(heading.text)}),
                 }
             },
         }

@@ -14,20 +14,6 @@ pub fn build(b: *std.Build) void {
 
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-
-    const lib = b.addLibrary(.{
-        .name = "zig-gemtext",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/lib.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-        .linkage = .static,
-    });
-    lib.root_module.addIncludePath(b.path("include")); // Import the C types via translate-c
-    b.installArtifact(lib);
-
     const translate_c = b.dependency("translate_c", .{});
 
     const t: Translator = .init(translate_c, .{
@@ -36,17 +22,28 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    lib.root_module.addImport("gemtext", t.mod);
+    const lib = b.addLibrary(.{
+        .name = "zig-gemtext",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/lib.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "gemtext", .module = t.mod }},
+        }),
+        .linkage = .static,
+    });
+    lib.root_module.addIncludePath(b.path("include")); // Import the C types via translate-c
+    b.installArtifact(lib);
 
     const main_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/tests.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{ .name = "gemtext", .module = t.mod }},
         }),
     });
-
-    main_tests.root_module.addImport("gemtext", t.mod);
 
     var lib_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -54,9 +51,9 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .link_libc = true,
+            .imports = &.{.{ .name = "gemtext", .module = t.mod }},
         }),
     });
-    lib_tests.root_module.addImport("gemtext", t.mod);
     //lib_tests.linkLibrary(lib);
     lib_tests.root_module.addIncludePath(b.path("include"));
 
@@ -73,10 +70,10 @@ pub fn build(b: *std.Build) void {
                 .root_module = b.createModule(.{
                     .root_source_file = b.path("examples/" ++ example_name ++ ".zig"),
                     .target = target,
+                    .imports = &.{.{ .name = "gemtext", .module = gemtext }},
                 }),
             });
 
-            example.root_module.addImport("gemtext", gemtext);
             examples.dependOn(&b.addInstallArtifact(example, .{}).step);
         }
         {
